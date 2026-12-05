@@ -1,3 +1,4 @@
+import { fetchPublicPage } from "./public-page.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.116.0";
 
 import { corsHeaders } from "../_shared/cors.ts";
@@ -37,20 +38,7 @@ const reply = (body: unknown, status = 200) =>
 function normaliseTarget(domain: string) {
   const candidate = /^https?:\/\//i.test(domain) ? domain : `https://${domain}`;
   const url = new URL(candidate);
-  const hostname = url.hostname.toLowerCase();
-  const blocked =
-    hostname === "localhost" ||
-    hostname.endsWith(".local") ||
-    hostname === "0.0.0.0" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    /^10\./.test(hostname) ||
-    /^192\.168\./.test(hostname) ||
-    /^169\.254\./.test(hostname) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
-  if (blocked || !["http:", "https:"].includes(url.protocol)) {
-    throw new Error("Domänen kan inte granskas från den publika scannern.");
-  }
+  if (url.protocol === "http:") url.protocol = "https:";
   url.pathname = "/";
   url.search = "";
   url.hash = "";
@@ -336,13 +324,7 @@ Deno.serve(async (request) => {
     if (scanError || !scan) throw scanError ?? new Error("Scan could not be created");
     scanId = scan.id;
 
-    const response = await fetch(target, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(20_000),
-      headers: { "User-Agent": "AuroraCareAudit/1.0 (+https://auroramedia.se/care)" },
-    });
-    if (!response.ok) throw new Error(`Webbplatsen svarade med HTTP ${response.status}.`);
-    const html = (await response.text()).slice(0, 2_000_000);
+    const { html, cookies } = await fetchPublicPage(target);
     let findings: Finding[];
     let assets: ConsentAsset[] = [];
     let extra: Record<string, unknown> = {};
@@ -350,7 +332,7 @@ Deno.serve(async (request) => {
       findings = accessibilityFindings(html);
       extra = { automatedCoverage: "partial", manualReviewRequired: true };
     } else {
-      const result = consentInspection(html, response.headers.get("set-cookie"));
+      const result = consentInspection(html, cookies);
       findings = result.findings;
       assets = result.assets;
       extra = {
